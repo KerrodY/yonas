@@ -25,20 +25,15 @@ RSpec.shared_examples 'a game profile' do
   end
 
   describe 'access roles' do
-    it 'only use defined access levels' do
-      expect(Game::Base::ACCESS_LEVELS).to include(*profile.access_roles.keys)
-    end
-
     it 'only reference roles the profile actually creates' do
       role_names = profile.hierarchy_roles.pluck(:name)
       expect(role_names).to include(*profile.access_roles.values.flatten)
     end
 
-    it 'resolve more roles for a ranked check than an exact one at the same level' do
-      # a mid ladder level should admit the levels above it when ranked
-      ranked = profile.role_names_for(:member)
-      exact = profile.role_names_for(:member, exact: true)
-      expect(ranked).to include(*exact)
+    it 'do not let higher roles inherit the guest group' do
+      guest_roles = profile.role_names_for(:guest)
+      member_roles = profile.role_names_for(:member)
+      expect(member_roles & guest_roles).to be_empty
     end
   end
 

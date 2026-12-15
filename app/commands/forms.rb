@@ -7,7 +7,7 @@ module Forms
   include AuthenticateUser
 
   application_command(:apply) do |event|
-    next unless AuthenticateUser.authorized?(event, :guest, exact: true)
+    next unless AuthenticateUser.authorized?(event, :guest)
 
     event.show_modal(title: 'Company Application', custom_id: 'join_application') do |modal|
       modal.row do |row|

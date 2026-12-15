@@ -4,10 +4,11 @@
 # everything here raises so a half-implemented profile fails loudly.
 module Game
   class Base
-    # Generic access levels, ranked most to least privileged. Commands check
-    # against these; each game maps them to its own role names via #access_roles.
-    # A ranked check for a level admits that level and every level above it.
-    ACCESS_LEVELS = %i[admin staff helper member guest].freeze
+    # Privileged access levels, ranked most to least. A check for one of these
+    # admits that level and every level above it (a Governor passes a :member
+    # check). Guest is deliberately NOT here: it's the "not yet a member" state,
+    # so higher roles don't inherit it and a :guest check matches guests only.
+    RANKED_LEVELS = %i[admin staff helper member].freeze
 
     # Reusable, cumulative Discord permission building blocks for #server_roles.
     def guest_permissions
@@ -43,21 +44,28 @@ module Game
       raise NotImplementedError, "#{self.class} must implement #hierarchy_roles"
     end
 
-    # Maps each generic access level to the game role names that satisfy it:
-    # { admin: %w[Governor Consul], staff: %w[Officer], ... }
-    # Levels may be omitted; a level may map to several roles.
+    # Maps each access group to the game role names that satisfy it:
+    # { admin: %w[Governor Consul], staff: %w[Officer], member: %w[Member], guest: %w[Guest] }
+    # Groups may be omitted; a group may map to several roles.
     def access_roles
       raise NotImplementedError, "#{self.class} must implement #access_roles"
     end
 
-    # Role names that satisfy an access check for `level`.
-    # Ranked (default): the level and every level above it. Exact: only that level.
-    # `:any` matches any hierarchy role.
-    def role_names_for(level, exact: false)
-      return access_roles.values.flatten.uniq if level == :any
+    # Role names that satisfy an access check for `group`:
+    #   :any                  -> every mapped role
+    #   a ranked level        -> that level and every level above it
+    #   anything else (guest) -> exactly that group's roles, no inheritance
+    def role_names_for(group)
+      return access_roles.values.flatten.uniq if group == :any
 
-      levels = exact ? [level] : ACCESS_LEVELS[0..ACCESS_LEVELS.index(level)]
-      levels.flat_map { |lvl| access_roles.fetch(lvl, []) }.uniq
+      groups =
+        if RANKED_LEVELS.include?(group)
+          RANKED_LEVELS[0..RANKED_LEVELS.index(group)]
+        else
+          [group]
+        end
+
+      groups.flat_map { |g| access_roles.fetch(g, []) }.uniq
     end
 
     # Game-specific server roles to create during setup (e.g. crafting roles).

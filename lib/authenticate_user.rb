@@ -7,16 +7,16 @@ module AuthenticateUser
   DENIED_MESSAGE = 'You do not have permission for this command, ask staff if you feel you should'
   NO_GAME_MESSAGE = 'This server has not been set up yet. Ask an admin to run the setup.'
 
-  # Ranked check by default: `level` and every level above it are allowed.
-  # Pass exact: true to allow only the given level (e.g. guests only for /apply).
-  def self.authorized?(event, level = :member, exact: false)
+  # Privileged levels (:admin/:staff/:helper/:member) admit that level and up;
+  # :guest matches guests only; :any matches anyone with a mapped role.
+  def self.authorized?(event, group = :member)
     game = Game.for(event.server)
     unless game
       event.respond(content: NO_GAME_MESSAGE, ephemeral: true)
       return false
     end
 
-    allowed = game.role_names_for(level, exact: exact)
+    allowed = game.role_names_for(group)
     return true if event.user.roles.any? { |role| allowed.include?(role.name) }
 
     event.respond(content: DENIED_MESSAGE, ephemeral: true)

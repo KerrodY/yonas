@@ -24,8 +24,8 @@ RSpec.describe Game::NewWorld do
     expect(profile.role_names_for(:staff)).to contain_exactly('Governor', 'Consul', 'Officer')
   end
 
-  it 'restricts an exact guest check to Guest only' do
-    expect(profile.role_names_for(:guest, exact: true)).to contain_exactly('Guest')
+  it 'matches only Guest for a guest check — members do not count as guests' do
+    expect(profile.role_names_for(:guest)).to contain_exactly('Guest')
   end
 
   it 'registers the server status and build cleanup notifiers' do

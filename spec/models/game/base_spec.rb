@@ -34,20 +34,22 @@ RSpec.describe Game::Base do
       end.new
     end
 
-    it 'ranks — a level admits every level above it' do
+    it 'ranks a privileged level — admits that level and every level above it' do
       expect(profile.role_names_for(:staff)).to contain_exactly('Boss', 'Mod')
     end
 
-    it 'exact — returns only the given level' do
-      expect(profile.role_names_for(:staff, exact: true)).to contain_exactly('Mod')
+    it 'matches guests only — higher roles do not inherit guest' do
+      expect(profile.role_names_for(:guest)).to contain_exactly('Visitor')
     end
 
     it ':any matches every mapped role' do
       expect(profile.role_names_for(:any)).to contain_exactly('Boss', 'Mod', 'Player', 'Visitor')
     end
 
-    it 'treats an unmapped level (e.g. :helper) as no roles' do
-      expect(profile.role_names_for(:helper, exact: true)).to eq([])
+    it 'treats an unmapped ranked level (e.g. :helper) as no roles of its own' do
+      # :helper sits between staff and member with no roles mapped, so a
+      # :member check still resolves the levels above it
+      expect(profile.role_names_for(:member)).to contain_exactly('Boss', 'Mod', 'Player')
     end
   end
 end
