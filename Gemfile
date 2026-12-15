@@ -1,6 +1,6 @@
 source "https://rubygems.org"
 
-ruby "4.0.5"
+ruby "4.0.10"
 
 # Bundle edge Rails instead: gem "rails", github: "rails/rails", branch: "main"
 gem "rails", "~> 8.1.3"
@@ -51,6 +51,9 @@ group :development, :test do
   gem "rspec-rails"
   gem 'rubocop', require: false
   gem 'rubocop-rails', require: false
+
+  # Static analysis for security vulnerabilities [https://brakemanscanner.org/]
+  gem "brakeman", require: false
 end
 
 group :development do

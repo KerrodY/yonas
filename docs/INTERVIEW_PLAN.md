@@ -9,7 +9,7 @@
 - I built **Yonas** as a solo side project to automate all of that
 - It's a **Rails 8 app** that runs a **Discord bot** inside the same process
 - Tech stack:
-  - **Ruby 4.0.5 / Rails 8** — web framework & ORM
+  - **Ruby 4.0.10 / Rails 8** — web framework & ORM
   - **SQLite** — lightweight, single-file database
   - **Discordrb** — Ruby Discord bot library
   - **Nokogiri** — web scraping (server status page, news articles)
