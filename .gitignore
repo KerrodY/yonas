@@ -42,4 +42,6 @@ tmp
 
 # Ignore all per-environment credential keys (the .yml.enc files are safe to commit)
 /config/credentials/*.key
-/config/environments/production.rb
+
+# Scratch directory .buildkite/scan.sh exports the image into.
+/.image-scan.*

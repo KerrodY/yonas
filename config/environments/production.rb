@@ -30,12 +30,16 @@ Rails.application.configure do
   # Force all access to the app over SSL, use Strict-Transport-Security, and use secure cookies.
   config.force_ssl = true
 
-  # Skip http-to-https redirect for the default health check endpoint.
-  # config.ssl_options = { redirect: { exclude: ->(request) { request.path == "/up" } } }
+  # Skip http-to-https redirect for the default health check endpoint: the
+  # compose healthcheck asks for /up over plain http from inside the container.
+  config.ssl_options = { redirect: { exclude: ->(request) { request.path == "/up" } } }
 
-  # Log to STDOUT with the current request id as a default log tag.
+  # Log to STDOUT with the current request id as a default log tag. STDOUT, not
+  # a file: it is what `docker compose logs` reads, the deploy script prints it
+  # when a container fails to start, and Docker rotates it (see compose.yaml)
+  # where a file inside the container would grow until the disk was full.
   config.log_tags = [ :request_id ]
-  config.logger = ActiveSupport::Logger.new('log/production.log')
+  config.logger = ActiveSupport::Logger.new($stdout)
                                        .tap  { |logger| logger.formatter = Logger::Formatter.new }
                                        .then { |logger| ActiveSupport::TaggedLogging.new(logger) }
 

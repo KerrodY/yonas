@@ -1,0 +1,53 @@
+name: yonas
+
+# Deployed on a Raspberry Pi: built natively for arm64 by the Buildkite agent on
+# the Pi itself, so there is no registry and no cross-compilation.
+#
+# There is deliberately no `build:` block. .buildkite/build.sh is what builds and
+# tags images; if compose could build too, a rollback to a tag that has been
+# pruned would silently build whatever is in the checkout right now and label it
+# with the old commit's SHA. pull_policy: never makes a missing tag an error.
+services:
+  # One process: puma, which also runs the Discord bot and its schedulers (see
+  # lib/puma/plugin/discord_bot.rb). Never scale this past one container — two
+  # bots on one token would answer every command twice.
+  web:
+    image: ${IMAGE_NAME:-yonas}:${IMAGE_TAG:-latest}
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      RAILS_ENV: production
+      # Decrypts config/credentials/production.yml.enc, which holds the Discord
+      # bot token.
+      RAILS_MASTER_KEY: ${RAILS_MASTER_KEY:?set YONAS_RAILS_MASTER_KEY in the agent environment hook}
+      RAILS_MAX_THREADS: ${RAILS_MAX_THREADS:-3}
+      RAILS_LOG_LEVEL: ${RAILS_LOG_LEVEL:-info}
+    ports:
+      - "${WEB_PORT:-3001}:3001"
+    volumes:
+      # A named volume, not a host bind mount or a path in the checkout: Docker
+      # owns its lifecycle, so the SQLite database survives Buildkite's
+      # `git clean -ffxdq`.
+      - storage:/rails/storage
+    healthcheck:
+      # /up is excluded from the force_ssl redirect in config/environments/
+      # production.rb, so this reaches the app rather than collecting a 301.
+      test: [ "CMD", "curl", "-fsS", "http://localhost:3001/up" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  storage:
+    # The volume the pre-compose `docker run` deploys already wrote to, under
+    # its existing name, so moving to compose keeps the data. External: compose
+    # never creates or deletes it, and .buildkite/host-check.sh refuses to
+    # deploy if it is missing rather than starting on an empty database.
+    name: yonas-storage
+    external: true

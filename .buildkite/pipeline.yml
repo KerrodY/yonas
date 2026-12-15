@@ -1,55 +1,58 @@
-# Yonas CI/CD
-#
-# Designed for a single Buildkite agent running on a Raspberry Pi (arm64) with
-# Docker installed. Lint and specs run in a throwaway Ruby container (with a
-# named volume caching gems between builds), then master builds the production
-# image from the Dockerfile and replaces the running container.
-#
-# Requirements on the Pi:
-#   - Docker, with the buildkite-agent user in the `docker` group
-#   - RAILS_MASTER_KEY exported in the agent's `environment` hook,
-#     or the key placed at /etc/yonas/master.key (see .buildkite/deploy.sh)
+# Buildkite runs on the Raspberry Pi itself: the image is built natively for
+# arm64, so there is no registry, no cross-compilation and no credentials
+# leaving the box.
+agents:
+  queue: default-queue
+
+env:
+  COMPOSE_PROJECT_NAME: yonas
+  IMAGE_NAME: yonas
 
 steps:
-  - label: ":rubocop: Lint"
-    key: lint
+  - label: ":raspberry: host check"
+    command: .buildkite/host-check.sh
+    timeout_in_minutes: 5
+
+  # Without this the 45-minute native build is dispatched alongside the host
+  # check rather than after it, which defeats the point of checking first.
+  - wait
+
+  - label: ":rspec: test"
+    # rspec and rubocop, run against the Dockerfile's "build" stage; brakeman
+    # and the importmap audit stay in GitHub Actions. Building the test image
+    # here also warms Docker's layer cache for the real build that follows.
+    command: .buildkite/test.sh
+    timeout_in_minutes: 20
+
+  - wait
+
+  - label: ":docker: build image"
+    # Native gem compilation on a Pi is slow; a stalled build should fail rather
+    # than hold the agent forever.
+    command: .buildkite/build.sh
+    timeout_in_minutes: 45
+
+  - wait
+
+  # Flags high and critical vulnerabilities that have a fix available. Reports
+  # but does not block: the step shows as failed in the build, and the deploy
+  # goes ahead regardless, so neither a finding nor a scanner that could not
+  # finish holds up working code. Drop soft_fail to make it a gate.
+  - label: ":mag: image scan"
+    command: .buildkite/scan.sh
     soft_fail: true
-    command:
-      - bundle install --jobs 4
-      - bundle exec rubocop
-    plugins:
-      - docker#v5.13.0:
-          image: "ruby:4.0.5"
-          volumes:
-            - "yonas-bundle:/usr/local/bundle"
+    # The first run downloads the vulnerability database; later ones reuse it.
+    # Longer than the scanner's own 15-minute timeout, so it is Trivy that
+    # reports a slow scan rather than Buildkite killing the step.
+    timeout_in_minutes: 25
 
-  - label: ":rspec: Specs"
-    key: specs
-    command:
-      - bundle install --jobs 4
-      - bundle exec rails db:prepare
-      - bundle exec rspec
-    plugins:
-      - docker#v5.13.0:
-          image: "ruby:4.0.5"
-          environment:
-            - "RAILS_ENV=test"
-          volumes:
-            - "yonas-bundle:/usr/local/bundle"
+  - wait
 
-  - wait: ~
-
-  - label: ":docker: Build production image"
-    key: build
-    if: build.branch == "master"
-    command:
-      - docker build --pull -t "yonas:$BUILDKITE_COMMIT" -t "yonas:latest" .
-
-  - wait: ~
-
-  - label: ":rocket: Deploy"
-    key: deploy
-    if: build.branch == "master"
+  - label: ":rocket: deploy"
+    command: .buildkite/deploy.sh
+    branches: master
+    timeout_in_minutes: 15
+    # One Pi, one container, one SQLite database and one Discord bot session:
+    # overlapping deploys would fight over all three.
     concurrency: 1
-    concurrency_group: "yonas/deploy"
-    command: ".buildkite/deploy.sh"
+    concurrency_group: yonas/deploy

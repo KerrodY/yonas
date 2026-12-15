@@ -6,7 +6,7 @@ Yonas is a Discord-integrated Ruby on Rails application for managing [New World]
 
 | Technology | Purpose |
 |---|---|
-| Ruby 4.0.5 | Language |
+| Ruby 4.0.10 | Language |
 | Rails 8.1 | Web framework |
 | SQLite3 | Database |
 | [Discordrb](https://github.com/shardlab/discordrb) | Discord bot framework |
@@ -44,13 +44,13 @@ lib/
 
 ## CI/CD
 
-Pushes to `master` are built and deployed by [Buildkite](https://buildkite.com) via an agent on the Raspberry Pi. The pipeline (`.buildkite/pipeline.yml`) lints and runs specs in Docker, builds the production image, and replaces the running container — health-checked against `/up`. Secrets come from Rails encrypted credentials (`config/credentials/production.yml.enc`), decrypted with the key at `/etc/yonas/master.key` on the Pi.
+Pushing to `master` is the whole deploy: a [Buildkite](https://buildkite.com) agent on the Raspberry Pi tests, builds and swaps in the new image. See [Deploying to a Raspberry Pi](#deploying-to-a-raspberry-pi). Brakeman and the importmap audit run in GitHub Actions (`.github/workflows/ci.yml`) on every pull request.
 
 ## Setup
 
 ### Requirements
 
-- Ruby 4.0.5
+- Ruby 4.0.10
 - Bundler
 - Docker (optional)
 
@@ -64,15 +64,11 @@ Pushes to `master` are built and deployed by [Buildkite](https://buildkite.com) 
    ```sh
    rails db:create db:migrate db:seed
    ```
-3. (Optional) Start with Docker:
-   ```sh
-   docker-compose up
-   ```
 
 ### Configuration
 
 - Database settings: `config/database.yml`
-- Discord bot token and secrets: `config/credentials.yml.enc`
+- Discord bot token and secrets: `config/credentials/<environment>.yml.enc`
 
 ### Running
 
@@ -239,10 +235,90 @@ All tasks are started via `config/initializers/bot.rb` on Rails boot (skipped in
 - **War Events Registration & Grouping** — Players will be able to register for war events. Groups will be created for these events, with the option to use predefined groups for organisation.
 - **PvP Groups Improvements** — The PvP group creation feature will be enhanced to support specifying the number of players per group, allowing for more flexible team sizes.
 
-## Deployment
+## Deploying to a Raspberry Pi
 
-- See `Dockerfile` for containerised deployment.
-- Standard Rails deployment supported.
+Buildkite runs an agent **on the Pi itself**, so the arm64 image is built
+natively: no registry, no cross-compilation, and no credentials leaving the box.
+Pushing to `master` is the whole deploy.
+
+### What runs
+
+`.buildkite/pipeline.yml` is five steps, each gating the next:
+
+| step | script | what it is for |
+| --- | --- | --- |
+| host check | `.buildkite/host-check.sh` | agent can reach docker, master key present, storage volume actually exists |
+| test | `.buildkite/test.sh` | rspec (blocking) and rubocop (advisory) against the `build` image stage |
+| build image | `.buildkite/build.sh` | builds and tags `yonas:<commit>`, then checks assets compiled and no secrets were baked in |
+| image scan | `.buildkite/scan.sh` | flags fixable high/critical vulnerabilities in the image (reports, does not block) |
+| deploy | `.buildkite/deploy.sh` | `docker compose up`, waits for `/up` to answer, tags `latest`, rolls back on failure, prunes old images |
+
+`compose.yaml` runs a single `web` container: Puma, which also starts the
+Discord bot and its schedulers once it has booted
+(`lib/puma/plugin/discord_bot.rb`). It publishes port 3001 on the Pi. Never run
+two of them — two bots on one token answer every command twice.
+
+`/up` only proves Puma is answering, so the deploy also reads the container log
+for `Discord bot failed to start` and flags it in the build. Logs go to STDOUT:
+
+    docker compose logs -f web
+
+Images are tagged with the commit, so the last five deploys are still on the box
+and a rollback is a tag away:
+
+    IMAGE_TAG=<commit> RAILS_MASTER_KEY=<key> docker compose up -d
+
+### The database survives a clean checkout
+
+Buildkite runs `git clean -ffxdq` before every build. The SQLite database lives
+in the `yonas-storage` named Docker volume (see `compose.yaml`), which Docker
+manages independently of the checkout, so cleaning it never touches the data.
+It is the only copy of every server's config and every registered build — worth
+a periodic `sqlite3 … ".backup"` copied off the SD card.
+
+### One-time setup on the Pi
+
+    .buildkite/setup-pi.sh <buildkite-agent-token>
+
+Idempotent, and safe on a Pi that already runs other pipelines: it never
+overwrites an existing agent config or environment hook. It installs docker and
+the agent, tags the agent `queue=default-queue`, adds it to the docker group,
+and appends a yonas block to `/etc/buildkite-agent/hooks/environment`.
+
+Then fill in the secret and restart:
+
+    # /etc/buildkite-agent/hooks/environment
+    export YONAS_RAILS_MASTER_KEY=""   # contents of config/credentials/production.key
+
+    sudo systemctl restart buildkite-agent
+
+It is `YONAS_RAILS_MASTER_KEY`, not `RAILS_MASTER_KEY`, because that hook is
+shared with other apps on the Pi, one of which sets the generic name to *its*
+key. Leaving it empty fails the build with a clear message rather than deploying
+with the wrong key. A key at `/etc/yonas/master.key` (where it lived before) is
+still honoured when the variable is absent.
+
+The key decrypts `config/credentials/production.yml.enc`, which holds the
+Discord bot token. That file ships in the image on purpose — it is useless
+without the key, which is never committed and never baked in.
+
+Finally, in the Buildkite UI, create a pipeline for this repo whose only step is
+`buildkite-agent pipeline upload`.
+
+### First deploy on a new Pi
+
+`host-check.sh` refuses to deploy when the `yonas-storage` volume is missing,
+since `db:prepare` would otherwise bring the bot up healthy and empty rather
+than failing loudly. If this really is a fresh install with no data to
+preserve, set `ALLOW_EMPTY_DB=1` in the environment for that run and the volume
+is created.
+
+### Moving from the old `docker run` deploy
+
+The pipeline used to start a bare container named `yonas`. The first compose
+deploy stops it, starts the compose-managed one on the same `yonas-storage`
+volume, and removes the old container only once the new one is healthy; if the
+new one fails, the old container is started again.
 
 ## Contributing
 
